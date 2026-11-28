@@ -219,7 +219,7 @@ public class WithdrawalNotice
 [Table("order_terms")]
 public class OrderTerms
 {
-    public const string Current = "2026-11-19";
+    public const string Current = "2026-11-28";
     public string OrderId { get; set; } = "";
     public string Version { get; set; } = "";
     public static string Pdf(string version) => "/assets/boutique/cgv-boutique-" + version + ".pdf";
