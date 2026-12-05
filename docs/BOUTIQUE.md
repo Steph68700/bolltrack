@@ -47,6 +47,8 @@ La boutique active la facture après chaque paiement unique. Renseigner les coor
 
 Dans le Dashboard Stripe de la boutique, ouvrir **Catalogue de produits → Coupons**, créer une remise en pourcentage ou en euros, puis lui associer un code promotionnel que le client peut saisir. Pour une remise sur l’ensemble du merchandising, appliquer le coupon à tous les produits. La livraison est un tarif séparé. La boutique conserve le montant effectivement payé et la remise confirmée par Stripe. [Coupons et codes promotionnels](https://docs.stripe.com/payments/checkout/discounts) · [Gérer les coupons](https://dashboard.stripe.com/coupons)
 
+Le code public **BOLL30** applique automatiquement 30 % de remise sur les articles. Un client peut le décocher dans son panier pour saisir un autre code sur Stripe. Pour arrêter la campagne, ouvrir le coupon dans Stripe et désactiver son code promotionnel **BOLL30**. La boutique vérifie l’état du code auprès de Stripe et retire l’offre au rafraîchissement du catalogue.
+
 ### Traiter un retour
 
 1. Le client ouvre sa commande payée et indique les articles et les quantités à retourner. Il peut corriger sa demande tant qu’elle est en attente.

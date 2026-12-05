@@ -10,8 +10,9 @@ using Stripe.Checkout;
 namespace BollTrack;
 
 public record CartItem(string ProductId, string SizeCode, int Quantity);
-public record Checkout(string RequestId, List<CartItem> Items, Delivery Delivery, string? TermsVersion = null);
-public class Payments(ShopDb db, Shipping shipping, IConfiguration config, SessionService? sessions = null)
+public record Checkout(string RequestId, List<CartItem> Items, Delivery Delivery, string? TermsVersion = null,
+    string? PromotionId = null, int? ExpectedItemsCents = null);
+public class Payments(ShopDb db, Shipping shipping, IConfiguration config, SessionService? sessions = null, StorePromotion? promotions = null)
 {
     public bool Enabled => !string.IsNullOrWhiteSpace(config["Stripe:SecretKey"])
         && !string.IsNullOrWhiteSpace(config["Stripe:WebhookSecret"]) && shipping.Methods().Any(m => m.Available);
@@ -27,11 +28,16 @@ public class Payments(ShopDb db, Shipping shipping, IConfiguration config, Sessi
         var items = cart.Items.OrderBy(i => i.ProductId, StringComparer.Ordinal).ThenBy(i => i.SizeCode, StringComparer.Ordinal).ToList();
         if (items.DistinctBy(i => (i.ProductId,i.SizeCode)).Count() != items.Count)
             throw new ShopProblem(400, "Une taille figure deux fois dans le panier.");
-        var fingerprint = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { items, cart.Delivery })));
+        var quote = cart.PromotionId is null ? JsonSerializer.SerializeToUtf8Bytes(new { items, cart.Delivery })
+            : JsonSerializer.SerializeToUtf8Bytes(new { items, cart.Delivery, cart.PromotionId, cart.ExpectedItemsCents });
+        var fingerprint = Convert.ToHexString(SHA256.HashData(quote));
         var existing = await db.Orders.Include(o => o.Lines).SingleOrDefaultAsync(o => o.Id == cart.RequestId, ct);
-        if (existing != null) return await Resume(existing, owner, fingerprint, origin, ct);
+        if (existing != null) return await Resume(existing, owner, fingerprint, cart.PromotionId, origin, ct);
         if (cart.TermsVersion != OrderTerms.Current)
             throw new ShopProblem(409, "Actualise la boutique et accepte les conditions de vente avant de payer.");
+        if (cart.PromotionId is not null && (cart.ExpectedItemsCents is null || promotions is null ||
+            (await promotions.Current(ct))?.Id != cart.PromotionId))
+            throw new ShopProblem(409, "La remise ne peut plus être confirmée. Vérifie le total actualisé de ton panier.");
         var method = shipping.Methods().Find(m => m.Id == cart.Delivery.Mode && m.Available)
             ?? throw new ShopProblem(400, "Ce mode de livraison est indisponible.");
         var delivery = await shipping.Validate(cart.Delivery, ct);
@@ -55,6 +61,8 @@ public class Payments(ShopDb db, Shipping shipping, IConfiguration config, Sessi
                     Name=product.Name, PriceCents=product.PriceCents, Quantity=item.Quantity });
                 order.TotalCents = checked(order.TotalCents + product.PriceCents * item.Quantity);
             }
+            if (cart.ExpectedItemsCents is int expected && order.TotalCents - order.ShippingCents != expected)
+                throw new ShopProblem(409, "Le prix d’un article a changé. Vérifie le total actualisé de ton panier.");
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
         }
@@ -63,12 +71,12 @@ public class Payments(ShopDb db, Shipping shipping, IConfiguration config, Sessi
             db.ChangeTracker.Clear();
             var retry = await db.Orders.Include(o => o.Lines).SingleOrDefaultAsync(o => o.Id == cart.RequestId, ct);
             if (retry == null) throw new ShopProblem(409, "Un paiement est déjà en cours. Retrouve-le dans Mon compte.");
-            return await Resume(retry, owner, fingerprint, origin, ct);
+            return await Resume(retry, owner, fingerprint, cart.PromotionId, origin, ct);
         }
-        return await Resume(order, owner, fingerprint, origin, ct);
+        return await Resume(order, owner, fingerprint, cart.PromotionId, origin, ct);
     }
 
-    private async Task<string> Resume(ShopOrder order, string owner, string hash, string origin, CancellationToken ct)
+    private async Task<string> Resume(ShopOrder order, string owner, string hash, string? promotionId, string origin, CancellationToken ct)
     {
         if (order.Owner != owner || order.RequestHash != hash || order.Status != "pending" || order.ExpiresUtc <= DateTime.UtcNow)
             throw new ShopProblem(409, "Ce panier a changé ou a expiré. Actualise-le puis réessaie.");
@@ -80,7 +88,9 @@ public class Payments(ShopDb db, Shipping shipping, IConfiguration config, Sessi
         var options = new SessionCreateOptions {
             Mode="payment", Locale="fr", PaymentMethodTypes=["card"], CustomerEmail=order.Email,
             ClientReferenceId=order.Id, Metadata=new(){["bolltrack_order"]=order.Id, ["pricing"]="shipping_rate_v1"}, LineItems=lines,
-            AllowPromotionCodes=true, AdaptivePricing=new() { Enabled=false },
+            AllowPromotionCodes=promotionId is null ? true : null,
+            Discounts=promotionId is null ? null : [new() { PromotionCode=promotionId }],
+            AdaptivePricing=new() { Enabled=false },
             ShippingOptions=[new() { ShippingRateData=new() { Type="fixed_amount", DisplayName=shippingName,
                 FixedAmount=new() { Amount=order.ShippingCents, Currency="eur" } } }],
             PaymentIntentData=new() { Metadata=new() { ["bolltrack_order"]=order.Id }, Shipping=new() {
@@ -107,6 +117,8 @@ public class Payments(ShopDb db, Shipping shipping, IConfiguration config, Sessi
         {
             // These requests were rejected by Stripe. An unissued link can safely be released.
             await Release(order.Id, null, CancellationToken.None);
+            if (promotionId is not null && e.StripeError?.Param?.StartsWith("discounts", StringComparison.Ordinal) == true)
+                throw new ShopProblem(409, "Stripe ne peut plus appliquer cette remise. Vérifie le total actualisé de ton panier.");
             throw new ShopProblem(503, "Le paiement n’a pas pu démarrer. Ton panier est conservé.");
         }
         var saved=await db.Orders.Where(o => o.Id==order.Id && o.Status=="pending")

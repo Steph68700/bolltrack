@@ -51,6 +51,7 @@
 
   const products = [], byId = new Map(), cart = new Map();
   let methods = [], checkoutEnabled = false, account = null, filter = 'all', currentProduct, selectedSize, toastTimer;
+  let promotion = null, lastCatalogAt = 0, refreshingCampaign = false;
   let requestKey, request;
   const productDialog = $('product-dialog'), cartDialog = $('cart-dialog'), accountDialog = $('account-dialog');
   const available = p => p.sizes.reduce((n,s) => n+s.available,0);
@@ -60,6 +61,49 @@
     toastTimer=setTimeout(()=>{$('shop-toast').hidden=true;},4000);
   }
   function open(dialog) { if (!dialog.open) dialog.showModal(); }
+  function discountCents(cents) {
+    return promotion ? Math.round(cents * promotion.percentOff / 100) : 0;
+  }
+  function priceMarkup(cents) {
+    if (!promotion) return money(cents);
+    return '<span class="sale-prices"><strong><span class="offer-sr">Prix remisé </span>'+money(cents-discountCents(cents))+
+      '</strong><del><span class="offer-sr">Prix de référence </span>'+money(cents)+'</del></span>';
+  }
+  function updatePromotion(offer) {
+    const previous = promotion;
+    promotion = offer?.code && offer?.id && offer.percentOff === 30 ? offer : null;
+    const active = Boolean(promotion);
+    if (previous?.id !== promotion?.id) {
+      if (previous && cartDialog.open && $('use-offer').checked) {
+        $('checkout-feedback').textContent='La promotion a changé. Vérifie le nouveau total de ton panier.';
+        $('checkout-form').elements.termsVersion.checked=false;
+      }
+      $('use-offer').checked=true;
+    }
+    document.querySelector('.hero').classList.toggle('has-campaign',active);
+    document.querySelectorAll('[data-regular]').forEach(node=>{node.hidden=active;});
+    document.querySelectorAll('[data-campaign]').forEach(node=>{node.hidden=!active;});
+    const featured=byId.get($('featured-offer').dataset.product);
+    $('featured-offer').hidden=!active || !featured || !available(featured);
+    if (active) {
+      document.querySelector('[data-offer-rate]').textContent='−'+promotion.percentOff+' %';
+      document.querySelector('[data-offer-code]').textContent=promotion.code;
+      $('campaign-terms').textContent='Hors frais de livraison.';
+      if (featured) $('featured-price').textContent=money(featured.priceCents-discountCents(featured.priceCents));
+    }
+    if (currentProduct && productDialog.open && byId.has(currentProduct.id)) {
+      currentProduct=byId.get(currentProduct.id);
+      productDialog.querySelector('.detail-price').innerHTML=priceMarkup(currentProduct.priceCents);
+    }
+  }
+  async function refreshCampaign() {
+    if (document.hidden || refreshingCampaign || !lastCatalogAt || Date.now()-lastCatalogAt<60000) return;
+    refreshingCampaign=true;
+    try { await loadCatalog(); } catch { /* Le serveur vérifiera aussi l’offre avant le paiement. */ }
+    finally { refreshingCampaign=false; }
+  }
+  document.addEventListener('visibilitychange',refreshCampaign);
+  window.setInterval(()=>{if(promotion) refreshCampaign();},60000);
   async function loadCatalog() {
     const data=await api('/api/catalogue');
     products.length=0; byId.clear();
@@ -69,7 +113,8 @@
       p.sizes.sort((a,b)=>rank(a.sizeCode)-rank(b.sizeCode)||a.sizeCode.localeCompare(b.sizeCode,'fr'));
       products.push(p); byId.set(p.id,p);
     }
-    methods=data.methods; checkoutEnabled=data.checkoutEnabled;
+    methods=data.methods; checkoutEnabled=data.checkoutEnabled; lastCatalogAt=Date.now();
+    updatePromotion(data.promotion);
     $('shop-status').textContent=checkoutEnabled ? 'Commandes ouvertes' : 'Stocks en ligne · Commandes prochainement';
     for (const button of document.querySelectorAll('[data-filter]')) {
       const category=button.dataset.filter;
@@ -86,7 +131,7 @@
   function renderProducts() {
     const visible=products.filter(p=>filter==='all'||p.category===filter);
     $('results-count').textContent=visible.length+' article'+(visible.length>1?'s':'');
-    $('product-grid').innerHTML=visible.map(p=>'<article class="product-card '+(p.cardClass||'')+'"><button class="product-visual" type="button" data-product="'+esc(p.id)+'" aria-label="'+esc(p.name)+'"><span class="product-tag '+p.tone+'">'+esc(p.collection || p.category)+'</span>'+imageMarkup(p)+'<span class="product-arrow" aria-hidden="true">↗</span></button><div class="product-meta"><span>'+esc(p.collection)+'</span></div><h3><button class="product-title-button" type="button" data-product="'+esc(p.id)+'">'+esc(p.title)+(p.fit||p.color&&p.category!=='accessoires'?'<br>'+esc((p.fit||p.color).toUpperCase()):'')+'</button></h3><p class="product-price">'+money(p.priceCents)+'<span class="stock-hint '+(available(p)?'':'sold-out')+'">'+(available(p)?'En stock':'Rupture de stock')+'</span></p></article>').join('');
+    $('product-grid').innerHTML=visible.map(p=>'<article class="product-card '+(p.cardClass||'')+'"><button class="product-visual" type="button" data-product="'+esc(p.id)+'" aria-label="'+esc(p.name)+'"><span class="product-tag '+p.tone+'">'+esc(p.collection || p.category)+'</span>'+imageMarkup(p)+'<span class="product-arrow" aria-hidden="true">↗</span></button><div class="product-meta"><span>'+esc(p.collection)+'</span></div><h3><button class="product-title-button" type="button" data-product="'+esc(p.id)+'">'+esc(p.title)+(p.fit||p.color&&p.category!=='accessoires'?'<br>'+esc((p.fit||p.color).toUpperCase()):'')+'</button></h3><p class="product-price">'+priceMarkup(p.priceCents)+'<span class="stock-hint '+(available(p)?'':'sold-out')+'">'+(available(p)?'En stock':'Rupture de stock')+'</span></p></article>').join('');
     document.querySelectorAll('[data-filter]').forEach(b=>{const active=b.dataset.filter===filter;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
   }
   function showProduct(id, size) {
@@ -97,7 +142,7 @@
     const variants=related.length<2?'':'<div class="variant-links">'+related.map(q=>'<button class="variant-button" type="button" data-product="'+esc(q.id)+'" aria-pressed="'+(q.id===p.id)+'">'+esc(q.fit||q.color)+'</button>').join('')+'</div>';
     const sizes=p.sizes.map(s=>'<button type="button" data-size="'+esc(s.sizeCode)+'" aria-pressed="'+(selectedSize===s.sizeCode)+'" '+(!s.available?'disabled':'')+'>'+esc(sizeLabel(s.sizeCode))+'<small>'+(s.available?s.available+' en stock':'Épuisé')+'</small></button>').join('');
     const canAdd=selectedSize && sizeStock(p,selectedSize)>(cart.get(keyFor(id,selectedSize))||0);
-    $('product-detail').innerHTML='<div class="detail-layout"><div class="detail-image '+(p.cardClass||'')+' '+(!p.image?'is-placeholder':'')+'">'+(p.image?'<img src="'+esc(p.image)+'" alt="'+esc(p.alt)+'"><button class="photo-enlarge" id="photo-enlarge" type="button">Agrandir la photo ↗</button>':placeholder(p))+'</div><div class="detail-content"><p class="eyebrow">'+esc(p.collection)+'</p><h2 id="detail-title">'+esc(p.name)+'</h2><p class="detail-price">'+money(p.priceCents)+'</p>'+variants+(sizes?'<p>Choisis ta taille</p><div role="group" aria-label="Tailles disponibles" class="size-options">'+sizes+'</div>':'')+'<button class="primary-button" id="add-to-cart" type="button" '+(canAdd?'':'disabled')+'>'+(!available(p)?'Rupture de stock':selectedSize&&!canAdd?'Quantité disponible déjà au panier':'Ajouter au panier')+'</button></div></div>';
+    $('product-detail').innerHTML='<div class="detail-layout"><div class="detail-image '+(p.cardClass||'')+' '+(!p.image?'is-placeholder':'')+'">'+(p.image?'<img src="'+esc(p.image)+'" alt="'+esc(p.alt)+'"><button class="photo-enlarge" id="photo-enlarge" type="button">Agrandir la photo ↗</button>':placeholder(p))+'</div><div class="detail-content"><p class="eyebrow">'+esc(p.collection)+'</p><h2 id="detail-title">'+esc(p.name)+'</h2><p class="detail-price">'+priceMarkup(p.priceCents)+'</p>'+variants+(sizes?'<p>Choisis ta taille</p><div role="group" aria-label="Tailles disponibles" class="size-options">'+sizes+'</div>':'')+'<button class="primary-button" id="add-to-cart" type="button" '+(canAdd?'':'disabled')+'>'+(!available(p)?'Rupture de stock':selectedSize&&!canAdd?'Quantité disponible déjà au panier':'Ajouter au panier')+'</button></div></div>';
     open(productDialog);
   }
   function cartLines() {
@@ -111,8 +156,18 @@
     $('cart-count').hidden=staticShop;
     $('cart-count').textContent=total; $('cart-open').setAttribute('aria-label',staticShop?'Ouvrir mon panier':'Ouvrir le panier, '+total+' article(s)');
     $('cart-bottom').hidden=!total;
-    $('cart-items').innerHTML=lines.length?lines.map(({key,quantity,p,size})=>'<article class="cart-line"><div class="cart-line-visual">'+(p.image?'<img src="'+esc(p.image)+'" alt="">':p.placeholder==='cap'?capIcon:shirtIcon)+'</div><div><h3>'+esc(p.name)+'</h3><p>'+esc(sizeLabel(size))+' · '+money(p.priceCents)+' l’unité</p><div class="cart-line-actions"><div class="quantity-control"><button type="button" data-key="'+esc(key)+'" data-step="-1" aria-label="Diminuer la quantité">−</button><output>'+quantity+'</output><button data-key="'+esc(key)+'" data-step="1" '+(quantity>=sizeStock(p,size)?'disabled':'')+' type="button" aria-label="Augmenter la quantité">+</button></div><button class="remove-button" type="button" data-remove="'+esc(key)+'">Retirer</button></div>'+(quantity>sizeStock(p,size)?'<strong class="stock-hint sold-out">Quantité disponible : '+sizeStock(p,size)+'</strong>':'')+'</div></article>').join(''):'<div class="cart-empty">'+bagIcon+'<h3>TON PANIER EST VIDE.</h3><p>Choisis un article et sa taille dans la collection.</p></div>';
-    $('subtotal').textContent=money(subtotal());
+    $('cart-items').innerHTML=lines.length?lines.map(({key,quantity,p,size})=>'<article class="cart-line"><div class="cart-line-visual">'+(p.image?'<img src="'+esc(p.image)+'" alt="">':p.placeholder==='cap'?capIcon:shirtIcon)+'</div><div><h3>'+esc(p.name)+'</h3><p>'+esc(sizeLabel(size))+' · '+money(p.priceCents)+' l’unité'+(promotion && $('use-offer').checked?' avant remise':'')+'</p><div class="cart-line-actions"><div class="quantity-control"><button type="button" data-key="'+esc(key)+'" data-step="-1" aria-label="Diminuer la quantité">−</button><output>'+quantity+'</output><button data-key="'+esc(key)+'" data-step="1" '+(quantity>=sizeStock(p,size)?'disabled':'')+' type="button" aria-label="Augmenter la quantité">+</button></div><button class="remove-button" type="button" data-remove="'+esc(key)+'">Retirer</button></div>'+(quantity>sizeStock(p,size)?'<strong class="stock-hint sold-out">Quantité disponible : '+sizeStock(p,size)+'</strong>':'')+'</div></article>').join(''):'<div class="cart-empty">'+bagIcon+'<h3>TON PANIER EST VIDE.</h3><p>Choisis un article et sa taille dans la collection.</p></div>';
+    const gross=subtotal();
+    $('subtotal').textContent=money(gross);
+    $('cart-offer').hidden=!promotion;
+    const applied=promotion && $('use-offer').checked;
+    $('discounted-subtotal').hidden=!applied;
+    if (promotion) {
+      $('cart-offer-label').textContent=promotion.code+' · −'+promotion.percentOff+' %';
+      $('cart-discount').textContent=applied?'−'+money(discountCents(gross)):'';
+      $('net-subtotal').textContent=money(gross-discountCents(gross));
+    }
+    $('checkout-promo-help').textContent=applied?'La remise '+promotion.code+' est déjà appliquée.':'Tu peux saisir un code promo sur la page de paiement Stripe.';
     const selector=$('shipping-mode');
     const previous=selector.value || read('bolltrack.livraison', '');
     selector.replaceChildren(new Option('Choisir mon mode de livraison', ''));
@@ -137,7 +192,9 @@
     $('checkout-form').hidden=!checkoutEnabled||!method?.available||!account?.connected||short;
     $('shipping-total').hidden=!method;
     $('locker-picker').hidden=mode!=='locker'; $('locker-id').required=mode==='locker';
-    $('checkout-total').textContent=method ? money(subtotal()+method.cents) : '';
+    const gross=subtotal();
+    const discount=$('use-offer').checked ? discountCents(gross) : 0;
+    $('checkout-total').textContent=method ? money(gross-discount+method.cents) : '';
   }
   function statusName(s) {return ({paid:'Payée',pending:'Paiement en attente',expired:'Paiement clôturé'})[s]||s;}
   function safeLink(value,allowed) {
@@ -268,6 +325,7 @@
     try {await loadAccount();} catch(e){$('account-content').textContent=e.message;}
   }
   $('shipping-mode').addEventListener('change',()=>{save('bolltrack.livraison',$('shipping-mode').value);shippingChanged();});
+  $('use-offer').addEventListener('change',renderCart);
   $('search-cp').addEventListener('input',()=>{$('locker-id').innerHTML='<option value="">Choisir une consigne</option>';});
   $('checkout-form').addEventListener('submit',async event=>{
     event.preventDefault(); const form=event.target,button=form.querySelector('[type=submit]');
@@ -278,10 +336,13 @@
     delivery.lockerId=delivery.mode==='locker'?$('locker-id').value:null;
     // Seule l'empreinte est conservée. Les coordonnées restent dans le formulaire.
     try {
-      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify({items,delivery})));
+      const promotionId=$('use-offer').checked ? promotion?.id : null;
+      const expectedItemsCents=subtotal();
+      const quote=promotionId ? {items,delivery,promotionId,expectedItemsCents} : {items,delivery};
+      const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(quote)));
       const hash=Array.from(new Uint8Array(bytes),x=>x.toString(16).padStart(2,'0')).join('');
       if(request?.hash!==hash) {request={id:crypto.randomUUID().replaceAll('-',''),hash,items};save(requestKey,request);}
-      const result=await post('/api/commandes',{requestId:request.id,items,delivery,termsVersion});
+      const result=await post('/api/commandes',{requestId:request.id,items,delivery,termsVersion,promotionId,expectedItemsCents});
       if(!safeLink(result.url,['checkout.stripe.com'])) throw new Error('Lien de paiement indisponible.');
       location.assign(result.url);
     } catch(e) {

@@ -14,9 +14,9 @@
   <link rel="icon" href="icon.jpg">
   <link rel="preload" href="assets/fonts/barlow-condensed-extrabold.ttf" as="font" type="font/ttf" crossorigin>
   <link rel="preload" href="assets/fonts/manrope-regular.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="boutique.css?v=20261119-cgv1">
+  <link rel="stylesheet" href="boutique.css?v=20261205-promo1">
   <script src="boutique-session.js?v=20261119" defer></script>
-  <script src="boutique.js?v=20261120-suivi" defer></script>
+  <script src="boutique.js?v=20261205-promo1" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#collection">Aller aux articles</a>
@@ -36,14 +36,15 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="hero-copy">
         <p class="eyebrow"><span aria-hidden="true">✳</span> LE MAGASIN DU FEST</p>
-        <h1 id="hero-title">LE FEST<br>CONTINUE<span class="yellow-dot">.</span><br><span class="outline-title">DANS TON</span><br>DRESSING.</h1>
-        <p class="hero-description">Les riffs s’arrêtent. Le style reste.<br>Emporte un bout du BollTrack avec toi.</p>
-        <a class="primary-button" href="#collection">Découvrir la collection <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M5 19h14V5"/></svg></a>
+        <h1 id="hero-title"><span data-regular>LE FEST<br>CONTINUE<span class="yellow-dot">.</span><br><span class="outline-title">DANS TON</span><br>DRESSING.</span><span class="campaign-headline" data-campaign hidden><span class="campaign-rate" data-offer-rate></span><span class="campaign-scope">SUR TOUTE<br>LA BOUTIQUE.</span></span></h1>
+        <p class="hero-description"><span data-regular>Les riffs s’arrêtent. Le style reste.<br>Emporte un bout du BollTrack avec toi.</span><span data-campaign hidden>Avec le code <strong class="coupon-ticket" data-offer-code></strong>, appliqué automatiquement au panier.<span class="campaign-terms" id="campaign-terms"></span></span></p>
+        <a class="primary-button" href="#collection"><span data-regular>Découvrir la collection</span><span data-campaign hidden>Voir les promos</span> <svg class="arrow-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M5 19h14V5"/></svg></a>
       </div>
       <div class="hero-art">
         <div class="hero-edition">COLLECTION<br><strong>2026</strong></div>
         <figure class="hero-photo"><img src="tshirt-bolltrack-2.jpg" alt="T-shirt BollTrack 2026 au motif violet, vu de face et de dos" width="1536" height="1024" fetchpriority="high"><figcaption><span>BOLLTRACK HIVERNAL</span><span>VIOLET / 2026</span></figcaption></figure>
-        <div class="hero-stamp" aria-hidden="true">DU SON.<br>DU STYLE.<br><span>DU BOLLTRACK.</span></div>
+        <div class="hero-stamp" aria-hidden="true" data-regular>DU SON.<br>DU STYLE.<br><span>DU BOLLTRACK.</span></div>
+        <button class="hero-stamp featured-price" type="button" id="featured-offer" data-product="bolltrack-2026-violet" hidden><span>LE T-SHIRT VIOLET</span><strong id="featured-price"></strong></button>
         <p class="hero-footnote">POUR CEUX QUI FONT VIVRE LE FEST.</p>
       </div>
     </section>
@@ -54,7 +55,7 @@
         <div class="filter-group" role="group" aria-label="Filtrer les articles"><button class="filter-button active" type="button" data-filter="all" aria-pressed="true">Tout <span>9</span></button><button class="filter-button" type="button" data-filter="tshirts" aria-pressed="false">T-shirts <span>5</span></button><button class="filter-button" type="button" data-filter="pulls" aria-pressed="false">Pulls <span>2</span></button><button class="filter-button" type="button" data-filter="accessoires" aria-pressed="false">Accessoires <span>2</span></button></div>
         <p id="results-count" class="results-count" role="status" aria-live="polite">9 articles</p>
       </div>
-      <p class="catalog-note"><span aria-hidden="true">ⓘ</span> Choisis un article pour voir les tailles et les quantités disponibles.</p>
+      <p class="catalog-note"><span aria-hidden="true">ⓘ</span> Choisis un article pour voir les tailles et les quantités disponibles. <span data-campaign hidden>Les prix barrés indiquent les prix de référence avant l’offre.</span></p>
       <div class="product-grid" id="product-grid"></div>
       <noscript><p><a href="https://bolltrack-production.up.railway.app/boutique.html">Ouvrir la boutique Railway</a>. Active JavaScript pour consulter le catalogue interactif. La collection comprend les T-shirts Omen Haze, BollTrack 2025, BollTrack 2026 violet et jaune ; les pulls BollTrack 2026 violet et jaune ; le bonnet BollTrack Hivernal 2026 et la casquette BollTrack 2025.</p></noscript>
     </section>
@@ -67,7 +68,12 @@
     <div class="cart-heading"><h2 id="cart-title">TON PANIER<span>.</span></h2><button class="dialog-close" type="button" data-close aria-label="Fermer le panier">×</button></div>
     <div id="cart-items"></div>
     <div class="cart-bottom" id="cart-bottom" hidden>
-      <p class="shop-total">Articles <strong id="subtotal"></strong></p>
+      <p class="shop-total">Sous-total des articles <strong id="subtotal"></strong></p>
+      <div id="cart-offer" class="cart-offer" hidden>
+        <label><input id="use-offer" type="checkbox" checked><span><strong id="cart-offer-label"></strong><small>Appliquer la remise aux articles</small></span></label>
+        <strong id="cart-discount"></strong>
+      </div>
+      <p class="shop-total" id="discounted-subtotal" hidden>Articles après remise <strong id="net-subtotal"></strong></p>
       <div class="shop-form shipping-choice">
         <label>Ma livraison<select id="shipping-mode" aria-describedby="shipping-description"></select></label>
         <p id="shipping-description"></p>
@@ -90,7 +96,7 @@
           <div class="form-pair"><label>Code postal<input name="postcode" inputmode="numeric" autocomplete="postal-code" maxlength="5" pattern="[0-9]{5}" required></label><label>Ville<input name="city" autocomplete="address-level2" maxlength="30" required></label></div>
           <small>Livraison en France métropolitaine.</small>
         </fieldset>
-        <p>Livraison sous 30 jours maximum. Tu peux saisir un code promo sur la page de paiement Stripe. <a class="terms-link" href="/cgv.html#boutique" target="_blank" rel="noopener">Conditions générales de vente</a></p>
+        <p>Livraison sous 30 jours maximum. <span id="checkout-promo-help">Tu peux saisir un code promo sur la page de paiement Stripe.</span> <a class="terms-link" href="/cgv.html#boutique" target="_blank" rel="noopener">Conditions générales de vente</a></p>
         <label class="terms-accept"><input type="checkbox" name="termsVersion" value="2026-11-28" required> J’accepte les conditions de vente de la boutique du 28 novembre 2026.</label>
         <button class="primary-button" type="submit">Continuer vers le paiement Stripe</button>
       </form>

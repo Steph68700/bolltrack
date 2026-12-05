@@ -26,7 +26,12 @@ builder.Services.AddHttpClient("carrier", c=>c.Timeout=TimeSpan.FromSeconds(10))
 builder.Services.AddScoped<Shipping>();
 builder.Services.AddScoped<Labels>();
 if (!string.IsNullOrWhiteSpace(config["Stripe:SecretKey"]))
-    builder.Services.AddSingleton(new SessionService(new StripeClient(config["Stripe:SecretKey"])));
+{
+    var stripe = new StripeClient(config["Stripe:SecretKey"]);
+    builder.Services.AddSingleton(new SessionService(stripe));
+    builder.Services.AddSingleton(new PromotionCodeService(stripe));
+}
+builder.Services.AddSingleton<StorePromotion>();
 builder.Services.AddScoped<Payments>();
 builder.Services.AddHostedService<PaymentRecovery>();
 builder.Services.AddResponseCompression(o=>o.EnableForHttps=true);
@@ -111,14 +116,15 @@ app.UseAuthentication(); app.UseRateLimiter(); app.UseAuthorization();
 app.MapGet("/health", async (ShopDb db, CancellationToken ct)=>
     await db.Database.CanConnectAsync(ct) ? Results.Text("ok") : Results.StatusCode(503));
 foreach(var path in new[]{"/boutique","/magasin"}) app.MapGet(path,()=>Results.Redirect("/boutique.html"));
-app.MapGet("/api/catalogue",async (HttpContext ctx,ShopDb db,Shipping shipping,Payments pay,CancellationToken ct)=>{
+app.MapGet("/api/catalogue",async (HttpContext ctx,ShopDb db,Shipping shipping,Payments pay,StorePromotion promotions,CancellationToken ct)=>{
     var requestingOrigin=ctx.Request.Headers.Origin.ToString();
     if(requestingOrigin is "https://www.bolltrack.fr" or "https://bolltrack.fr" or "https://steph68700.github.io")
     {
         ctx.Response.Headers.AccessControlAllowOrigin=requestingOrigin;
         ctx.Response.Headers.Append("Vary","Origin");
     }
-    return Results.Ok(new { products = await Catalog.List(db, false, ct), methods = shipping.Methods(), checkoutEnabled = pay.Enabled });
+    return Results.Ok(new { products = await Catalog.List(db, false, ct), methods = shipping.Methods(),
+        checkoutEnabled = pay.Enabled, promotion = pay.Enabled ? await promotions.Current(ct) : null });
 });
 app.MapGet("/api/catalogue/{id}/photo", Catalog.Photo);
 Uri StoreOrigin(HttpRequest request)
